@@ -1,0 +1,507 @@
+// Interactive work section. Plain JavaScript and WebGL, no libraries.
+// Each room starts only when it is close to the viewport and pauses when it leaves.
+(() => {
+const q = (s, el = document) => el.querySelector(s), qa = (s, el = document) => [...el.querySelectorAll(s)];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const near = (el, fn, margin = '900px') => {
+  const io = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) { io.disconnect(); fn(); } }, {rootMargin: margin});
+  io.observe(el);
+};
+// rAF loop that runs only while `el` is on screen and `tick` returns true
+function loop(el, tick) {
+  let id = 0, seen = false, last = 0;
+  const run = t => {
+    id = 0;
+    const dt = Math.min(.034, (t - last) / 1000 || .016); last = t;
+    if (tick(dt, t / 1000) && seen) id = requestAnimationFrame(run);
+  };
+  const wake = () => { if (!id && seen) id = requestAnimationFrame(run); };
+  new IntersectionObserver(e => { seen = e[e.length - 1].isIntersecting; wake(); }).observe(el);
+  return wake;
+}
+function program(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p));
+  const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return {p, u};
+}
+
+/* ---------------------------------------------------------------- BAAZ: poster cover and road film */
+(function poster() {
+  const panel = q('.haul'), marker = q('#baaz'), next = q('#baby'), movie = q('#movie'), video = q('video', movie);
+  let waiting = false;
+  function update() {                                                                             // the truck rolls in, then the cover dims under the next one
+    waiting = false;
+    const top = marker.getBoundingClientRect().top, after = next.getBoundingClientRect().top;
+    if (top < innerHeight && after > 0) panel.style.setProperty('--approach', 42 * clamp(top / innerHeight) ** 2 + '%');
+    if (getComputedStyle(panel).position === 'sticky') panel.style.setProperty('--shade', clamp(1 - after / panel.offsetHeight) * .42);
+  }
+  const refresh = () => { if (!waiting) { waiting = true; requestAnimationFrame(update); } };
+  addEventListener('scroll', refresh, {passive: true}); addEventListener('resize', refresh); addEventListener('pageshow', refresh);
+  update();
+  panel.addEventListener('focusin', e => {                                                         // never leave keyboard focus hidden under the next cover
+    if (!e.target.matches(':focus-visible')) return;
+    const r = e.target.getBoundingClientRect();
+    if (r.bottom > next.getBoundingClientRect().top || r.bottom > innerHeight || r.top < 0) {
+      if (panel.offsetHeight <= innerHeight) marker.scrollIntoView({behavior: 'instant'}); else e.target.scrollIntoView({behavior: 'instant', block: 'center'});
+    }
+  });
+  q('.watch').onclick = () => {
+    movie.showModal();
+    if (!video.hasAttribute('src')) video.src = 'assets/baaz-film.mp4';
+    video.currentTime = 0; video.play().catch(() => {});                                          // native controls remain available
+  };
+  q('button', movie).onclick = () => movie.close();
+  movie.onclick = e => { if (e.target === movie) movie.close(); };
+  movie.onclose = () => video.pause();
+})();
+
+/* ---------------------------------------------------------------- Baby's Art Room: fill the 3D copy of a real piece */
+(function resin() {
+  const room = q('.pour'), bench = q('.bench'), mould = q('.mould'), canvas = q('canvas', mould), piece = q('.piece'), cups = qa('.cups button');
+  const button = q('.reveal'), label = q('.piece-name'), stick = q('.stick'), tips = qa('img', stick);
+  const FLY = ['peacock', 'Midnight Glow Butterfly'];
+  const PIECES = [['ocean', 'Moss Ocean Island'], ['rose', 'Rose Garden Round Table'], ['sapphire', 'Sapphire Gold Geode'], FLY,
+    ['river', 'Turtle & Stingray River Table'], [...FLY, 'the artist chose peacock green']];
+  let choice = 0, api = null, busy = 0;
+  function show(on, x, y) {
+    if (x !== undefined) { mould.style.setProperty('--x', x * 100 + '%'); mould.style.setProperty('--y', y * 100 + '%'); }
+    const [, name, note] = PIECES[choice]; if (on) rest();
+    mould.classList.toggle('set', on);
+    button.setAttribute('aria-pressed', on);
+    button.textContent = on ? 'Back to the pour' : 'Show the real piece';
+    label.textContent = on ? name + (note ? `, ${note}` : '') : room.classList.contains('full') ? 'Filled. Now see the real one.' : name;
+    piece.alt = on ? `${name}, handmade resin by the artist` : '';
+  }
+  label.textContent = PIECES[0][1];
+  // ---- the stir stick: rests on the bench, dips in the chosen cup, follows the hand
+  function move(cx, cy, held, turn = 28) {
+    const b = bench.getBoundingClientRect();
+    stick.classList.toggle('held', held);
+    stick.style.setProperty('--dx', cx - b.left - stick.offsetLeft + 'px'); stick.style.setProperty('--dy', cy - b.top - stick.offsetTop + 'px');
+    stick.style.setProperty('--turn', turn + 'deg');
+  }
+  function rest() { stick.classList.remove('held'); for (const v of ['--dx', '--dy', '--turn']) stick.style.removeProperty(v); }
+  const tint = i => tips.forEach((t, k) => t.classList.toggle('on', k === i));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function choose(i, all) {
+    cups.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+    const mine = ++busy; choice = i; room.classList.remove('full'); show(false);
+    setTimeout(() => { if (mine === busy) piece.src = `assets/piece-${PIECES[i][0]}.webp`; }, calm.matches ? 0 : 420);
+    if (api) api.empty(i);
+    if (calm.matches) { tint(i); if (api) api.fill(); return; }
+    const r = cups[i].getBoundingClientRect(); move(r.left + r.width / 2, r.top + r.height / 2, false);
+    await wait(430); if (mine !== busy) return; tint(i);
+    await wait(260); if (mine !== busy) return;
+    if (!api) return rest();
+    if (all) { rest(); api.fill(); } else api.invite();
+  }
+  button.onclick = () => show(!mould.classList.contains('set'));
+  cups.forEach((c, i) => c.onclick = e => choose(i, e.detail === 0));                             // keyboard: pour the whole piece
+  const plain = () => { api = null; mould.classList.add('stirred'); show(true); button.hidden = true; cups.forEach(c => c.addEventListener('click', () => show(true))); };
+  near(room, () => {
+    for (const n of new Set(PIECES.map(p => p[0]))) new Image().src = `assets/piece-${n}.webp`;
+    const s = document.createElement('script'); s.src = 'assets/clones.js'; s.onerror = plain;
+    s.onload = async () => {
+      try { const m = {}; await Promise.all(Object.entries(window.resinClones).map(async ([n, v]) => {
+        m[n] = await Promise.all(v.map(src => { const i = new Image(); i.src = src; return i.decode().then(() => i); })); }));
+        api = make(m); } catch (e) { console.warn(e); }
+      if (!api) plain(); else if (calm.matches) api.fill();
+    };
+    document.head.append(s);
+  }, '1400px');
+
+  function make(maps) {
+    const gl = canvas.getContext('webgl2', {alpha: true, antialias: false, premultipliedAlpha: true});
+    if (!gl || !(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) return null;
+    const vs = `#version 300 es
+      in vec2 a; out vec2 uv; void main(){uv=a*.5+.5;gl_Position=vec4(a,0.,1.);}`;
+    // xy = how far the pigment has travelled, zw = velocity
+    const sim = program(gl, vs, `#version 300 es
+      precision highp float; in vec2 uv; out vec4 o; uniform sampler2D s; uniform vec2 at,force; uniform float dt;
+      void main(){
+        vec2 v=texture(s,uv).zw; vec2 from=uv-v*dt; vec4 c=texture(s,from); vec2 e=vec2(1.5/320.,0.);
+        c=mix(c,.25*(texture(s,from+e)+texture(s,from-e)+texture(s,from+e.yx)+texture(s,from-e.yx)),.16);   // thick liquid: neighbours drag each other
+        vec2 vel=c.zw*exp(-1.5*dt);
+        vec2 r=uv-at; float k=.0050; float g=exp(-dot(r,r)/(2.*k)); float x=force.x*r.y-force.y*r.x;
+        vel+=g*vec2(force.x-x*r.y/k,force.y+x*r.x/k);          // divergence-free push: resin swirls instead of tearing
+        vel*=smoothstep(.5,.46,max(abs(uv.x-.5),abs(uv.y-.5)));
+        o=vec4((c.xy-v*dt)*exp(-.10*dt),vel);
+      }`);
+    // x = how much resin has been poured here; it creeps outward and is held back by rims, veins, moss and wood
+    const wet = program(gl, vs, `#version 300 es
+      precision highp float; in vec2 uv; out vec4 o; uniform sampler2D h,m; uniform vec2 at; uniform float add,level;
+      void main(){
+        float me=texture(m,uv).r, c=texture(h,uv).x, f=0.; vec2 px=vec2(2.2/320.,0.);
+        for(int i=0;i<4;i++){ vec2 q=uv+(i<2?px.xy:px.yx)*(i%2==0?1.:-1.); f+=(texture(h,q).x-c)*min(me,texture(m,q).r); }
+        vec2 r=uv-at; c+=.21*f+add*exp(-dot(r,r)/.0024)*step(.35,me);
+        c=mix(c,max(c,1.),level*step(.2,me)); o=vec4(min(c,1.7),0.,0.,1.);
+      }`);
+    const look = program(gl, vs, `#version 300 es
+      precision highp float; in vec2 uv; out vec4 o; uniform sampler2D s,h,base,m; uniform int kind;
+      float r1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+      float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(r1(i),r1(i+vec2(1,0)),f.x),mix(r1(i+vec2(0,1)),r1(i+vec2(1,1)),f.x),f.y);}
+      float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=mat2(1.6,1.2,-1.2,1.6)*p;a*=.5;}return v;}
+      float glitter(vec2 p){vec2 q=p*105.,i=floor(q);float a=r1(i);vec2 c=.25+.5*vec2(r1(i+7.),r1(i+13.));return step(.80,a)*smoothstep(.20,.10,length(q-i-c))*(.35+.65*r1(i+3.));}
+      vec3 pigment(vec2 p,vec2 near,vec2 at,out float metal){                          // near: follows the stir less, so fine detail survives
+        float k=float(kind);
+        vec2 w=vec2(fbm(p*2.6+k*7.),fbm(p*2.6+vec2(5.2,1.3)+k*3.));
+        float f=fbm(p*2.+w*2.1+k*11.), b=fbm(mix(p,near,.6)*3.8-w*2.7+4.), t=smoothstep(.22,.78,f);
+        float ridge=1.-abs(2.*fbm(near*4.8+w*3.0+2.)-1.), fine=1.-abs(2.*fbm(near*12.+w*4.)-1.);
+        float vein=1.-smoothstep(.004,.026,abs(b-.5)), lace=smoothstep(.80,.99,ridge)*(.35+.65*smoothstep(.62,.97,fine))*smoothstep(.36,.60,w.x+.12);
+        float glint=glitter(at); vec3 c; metal=0.;
+        if(kind==0){ c=mix(vec3(.01,.13,.50),vec3(.02,.46,.80),t); c=mix(c,vec3(.16,.78,.84),smoothstep(.55,.9,t)); c=mix(c,vec3(.94,.98,1.),clamp(lace*.9+vein*.3,0.,.9)); }
+        else if(kind==1){ float ring=.5+.5*sin(length(fract(near*5.+w*.9)-.5)*34.+f*9.);
+          c=mix(vec3(.34,.0,.08),vec3(.76,.04,.24),t); c=mix(c,vec3(.96,.46,.60),smoothstep(.5,.95,t)*.85); c=mix(c,vec3(.98,.66,.74),ring*.22); c=mix(c,vec3(1.,.86,.90),lace*.55); }
+        else if(kind==2){ c=mix(vec3(.01,.03,.20),vec3(.03,.18,.58),t); c=mix(c,vec3(.16,.44,.84),smoothstep(.6,.95,t)); c=mix(c,vec3(.80,.90,1.),lace*.6); metal=vein*glint; }
+        else if(kind==3){ float d=length((at-vec2(.505,.45))*vec2(1.,1.05))+(f-.5)*.26;
+          c=mix(vec3(.80,.84,.78),vec3(.62,.74,.20),smoothstep(.05,.15,d)); c=mix(c,vec3(.10,.46,.42),smoothstep(.16,.26,d)); c=mix(c,vec3(.02,.14,.20),smoothstep(.28,.42,d));
+          c=mix(c,vec3(.75,.88,.82),lace*.35); metal=glint*.8*smoothstep(.62,.35,d); c=mix(c,vec3(.93,.97,.95),metal); metal=0.; }
+        else if(kind==4){ c=mix(vec3(.20,.40,.47),vec3(.42,.66,.74),t); c=mix(c,vec3(.66,.87,.93),smoothstep(.52,.95,t)); c=mix(c,vec3(.95,.99,1.),clamp(lace*.8+vein*.25,0.,.85)); }   // sampled from the real river table
+        else { c=mix(vec3(.12,.02,.30),vec3(.36,.10,.66),t); c=mix(c,vec3(.74,.46,.94),smoothstep(.55,.95,t)); c=mix(c,vec3(.97,.84,1.),lace*.65); c=mix(c,vec3(.98,.92,1.),glint*.6); }
+        return mix(c,mix(vec3(.66,.40,.10),vec3(1.,.84,.46),n(near*70.)),clamp(metal,0.,1.));
+      }
+      void main(){
+        vec4 bg=texture(base,uv); vec3 c=bg.rgb; vec4 mk=texture(m,uv); float lum=dot(c,vec3(.3,.59,.11));
+        float edge=min(min(uv.x,1.-uv.x),min(uv.y,1.-uv.y)), alpha=smoothstep(0.,.05,edge);
+        float hold=mk.r*smoothstep(.30,.46,lum-1.6*max(0.,abs(c.r-c.b)-.10));                 // moss strands and rims stay in front of the resin
+        float thick=texture(h,uv).x+(n(uv*26.)-.5)*.05, wetness=smoothstep(.10,.135,thick), body=hold*wetness;
+        if(body>.003){
+          vec4 d=texture(s,uv); vec2 seed=vec2(3.1), p=uv+d.xy*.8+seed, near=uv+d.xy*.38+seed; float metal;
+          vec3 e=pigment(p,near,uv+d.xy*.25,metal);
+          float px=1./320.;
+          vec2 gx=texture(s,uv+vec2(px,0)).xy-texture(s,uv-vec2(px,0)).xy, gy=texture(s,uv+vec2(0,px)).xy-texture(s,uv-vec2(0,px)).xy;
+          vec2 slope=clamp(vec2(length(gx)*sign(gx.x),length(gy)*sign(gy.y))*1.6,-.2,.2)+(vec2(n(uv*6.+d.xy*3.),n(uv*6.+9.+d.xy*3.))-.5)*.05;
+          vec2 dh=vec2(texture(h,uv+vec2(px,0)).x-texture(h,uv-vec2(px,0)).x,texture(h,uv+vec2(0,px)).x-texture(h,uv-vec2(0,px)).x);
+          vec2 dm=vec2(texture(m,uv+vec2(px*2.,0)).g-texture(m,uv-vec2(px*2.,0)).g,texture(m,uv+vec2(0,px*2.)).g-texture(m,uv-vec2(0,px*2.)).g);
+          vec2 tilt=-dh*(1.-smoothstep(.12,.5,thick))*3.-dm*.55;                                // rounded wet front, small meniscus at every wall
+          e*=clamp(lum/.735,.45,1.12)*(1.-.35*(1.-smoothstep(.12,.24,thick)));
+          float spec=pow(clamp(dot(normalize(vec3(tilt+slope*.25,.42)),normalize(vec3(-.55,.60,.72))),0.,1.),26.);
+          vec2 r=uv+slope-vec2(.36,.70); r=mat2(.8,.6,-.6,.8)*r;
+          float win=smoothstep(.012,0.,max(abs(r.x)-.075,abs(r.y)-.05))*smoothstep(.0,.005,abs(r.x))*smoothstep(.0,.005,abs(r.y));
+          float sheen=pow(clamp(1.-length(uv+slope*2.-vec2(.30,.76))*1.15,0.,1.),3.);
+          e+=(1.-e)*(win*.26+sheen*.12+spec*.5);
+          c=mix(c,e,body);
+        }
+        o=vec4(c*alpha,alpha);
+      }`);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const all = [sim, wet, look];
+    for (const k of all) { gl.bindAttribLocation(k.p, 0, 'a'); gl.linkProgram(k.p); for (const name in k.u) k.u[name] = gl.getUniformLocation(k.p, name); }
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const N = 320;
+    const settings = () => { for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b); };
+    const pair = () => [0, 1].map(() => {
+      const t = gl.createTexture(), f = gl.createFramebuffer();
+      gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, N, N, 0, gl.RGBA, gl.HALF_FLOAT, null); settings();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error('float target unavailable');
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      return {t, f};
+    });
+    const flow = pair(), film = pair(), G = 36, scratch = document.createElement('canvas'), sx = scratch.getContext('2d', {willReadFrequently: true});
+    scratch.width = scratch.height = G;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    const upload = im => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im); settings(); return t; };
+    const kits = {};
+    for (const [name, [base, mask]] of Object.entries(maps)) {
+      sx.drawImage(mask, 0, 0, G, G); const px = sx.getImageData(0, 0, G, G).data;
+      kits[name] = {base: upload(base), mask: upload(mask), cells: Array.from({length: G * G}, (_, i) => px[i * 4] > 120)};
+    }
+    let kind = 0, kit = kits.ocean, done = new Uint8Array(G * G), level = 0, energy = 0, hand = null, demo = 0, last = null, inviting = !calm.matches, touched = false, turn = 0;
+    const queue = [], bind = (unit, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); };
+    function step(at, force, dt, add) {
+      gl.viewport(0, 0, N, N);
+      gl.useProgram(sim.p); gl.bindFramebuffer(gl.FRAMEBUFFER, flow[1].f); bind(0, flow[0].t);
+      gl.uniform2f(sim.u.at, ...at); gl.uniform2f(sim.u.force, ...force); gl.uniform1f(sim.u.dt, dt); gl.drawArrays(gl.TRIANGLES, 0, 3); flow.reverse();
+      gl.useProgram(wet.p); gl.bindFramebuffer(gl.FRAMEBUFFER, film[1].f); bind(0, film[0].t); bind(1, kit.mask);
+      gl.uniform1i(wet.u.h, 0); gl.uniform1i(wet.u.m, 1); gl.uniform2f(wet.u.at, ...at); gl.uniform1f(wet.u.add, add); gl.uniform1f(wet.u.level, level);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); film.reverse();
+    }
+    function mark([x, y]) {
+      const R = .07 * G, cx = x * G, cy = (1 - y) * G;
+      for (let j = Math.max(0, cy - R | 0); j < Math.min(G, cy + R + 1); j++) for (let i = Math.max(0, cx - R | 0); i < Math.min(G, cx + R + 1); i++) if (Math.hypot(i + .5 - cx, j + .5 - cy) < R) done[j * G + i] = 1;
+    }
+    function finished() { let a = 0, b = 0; kit.cells.forEach((c, i) => { if (c) { a++; b += done[i]; } }); return b / a > .72; }
+    function fill() { level = calm.matches ? 1 : .012; energy = 1.4; mould.classList.add('stirred'); room.classList.add('full'); inviting = false;
+      if (!mould.classList.contains('set')) label.textContent = 'Filled. Now see the real one.'; wake(); }
+    // marble the pigment before anything is poured, so the first drop already swirls
+    const churn = t => [.5 + .33 * Math.cos(t * 2.3) * Math.cos(t * .41), .5 + .33 * Math.sin(t * 2.3)];
+    for (let i = 0; i < 120; i++) { const a = churn(i / 30), b = churn((i + 1) / 30); step(b, [(b[0] - a[0]) * 2.4, (b[1] - a[1]) * 2.4], .016, 0); }
+    // a first pour on open areas of each piece, as an invitation
+    const PATH = {ocean: [[.24, .60], [.40, .66], [.52, .52], [.44, .40]], rose: [[.62, .64], [.70, .50], [.60, .36], [.72, .30]], sapphire: [[.42, .82], [.56, .78], [.70, .64], [.76, .50]],
+      peacock: [[.26, .74], [.34, .64], [.42, .56], [.30, .50]], river: [[.64, .84], [.60, .66], [.66, .50], [.52, .44]]};
+    function along(t) { const p = PATH[PIECES[kind][0]], f = clamp(t) * (p.length - 1), i = Math.min(p.length - 2, f | 0), k = f - i, e = k * k * (3 - 2 * k); return [p[i][0] + (p[i + 1][0] - p[i][0]) * e, p[i][1] + (p[i + 1][1] - p[i][1]) * e + Math.sin(t * 26) * .018]; }
+    const screen = ([x, y]) => { const r = mould.getBoundingClientRect(); return [r.left + x * r.width, r.top + (1 - y) * r.height]; };
+    function stroke(p) {
+      if (last) { const d = [p[0] - last[0], p[1] - last[1]], n = clamp(Math.ceil(Math.hypot(...d) / .02), 1, 5);
+        for (let i = 1; i <= n; i++) queue.push([[last[0] + d[0] * i / n, last[1] + d[1] * i / n], [d[0] / n * 2.3, d[1] / n * 2.3], .30]); }
+      else queue.push([p, [0, 0], .5]);
+      mark(p); last = p; energy = 1;
+    }
+    const wake = loop(room, dt => {
+      if (inviting && !touched && mould.classList.contains('ready')) {
+        const r = mould.getBoundingClientRect();
+        if (demo > 0 || r.top + r.height * .5 < innerHeight) {                                     // wait until the piece is really in view
+          demo += dt / 2.6; const p = along(demo); stroke(p); move(...screen(p), demo > .06);
+          if (demo >= 1) { inviting = false; last = null; rest(); }
+        }
+      }
+      if (hand) { queue.push([hand, [0, 0], .07]); energy = 1; }                                  // holding still keeps pouring
+      const jobs = queue.splice(0, 6); if (!jobs.length) jobs.push([[-9, -9], [0, 0], 0]);
+      for (const [at, f, add] of jobs) step(at, f, dt / jobs.length, add);
+      energy *= .988;
+      const size = Math.min(1000, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 1.6)));
+      if (canvas.width !== size) canvas.width = canvas.height = size;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, size, size); gl.useProgram(look.p);
+      bind(0, flow[0].t); bind(1, film[0].t); bind(2, kit.base); bind(3, kit.mask);
+      ['s', 'h', 'base', 'm'].forEach((k, i) => gl.uniform1i(look.u[k], i)); gl.uniform1i(look.u.kind, kind);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return energy > .02 || queue.length > 0 || (inviting && !touched);
+    });
+    const spot = e => { const r = mould.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, 1 - (e.clientY - r.top) / r.height]; };
+    const follow = e => { if (!calm.matches && !mould.classList.contains('set')) { move(e.clientX, e.clientY, true); mould.style.cursor = 'none'; } };
+    mould.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      const p = spot(e); touched = true; inviting = false; busy++; tint(choice); mould.classList.add('stirred'); mould.setPointerCapture(e.pointerId);
+      if (mould.classList.contains('set')) return show(false, p[0], 1 - p[1]);
+      hand = p; last = null; stroke(p); follow(e); wake();
+    });
+    mould.addEventListener('pointermove', e => {
+      if (e.pointerType === 'mouse' && !(inviting && !touched)) follow(e);
+      if (!hand) return;
+      follow(e); hand = spot(e); stroke(hand);
+      if (queue.length > 30) queue.splice(0, queue.length - 30);
+      if (!level && finished()) fill();
+      wake();
+    });
+    for (const t of ['pointerup', 'pointercancel']) mould.addEventListener(t, e => { hand = last = null; if (e.pointerType !== 'mouse') rest(); });
+    mould.addEventListener('pointerleave', () => { if (!hand && !(inviting && !touched)) rest(); mould.style.cursor = ''; });
+    canvas.addEventListener('webglcontextlost', () => show(true));
+    new ResizeObserver(wake).observe(canvas);
+    mould.classList.add('ready'); wake();
+    return {
+      fill,
+      empty(i) {
+        const mine = ++turn; mould.classList.remove('ready'); queue.length = 0; hand = last = null; inviting = false;
+        setTimeout(() => {
+          if (mine !== turn) return;
+          kind = i; kit = kits[PIECES[i][0]]; done.fill(0); level = calm.matches ? 1 : 0; gl.clearColor(0, 0, 0, 0);
+          for (const t of film) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.f); gl.clear(gl.COLOR_BUFFER_BIT); }
+          energy = 1; wake(); mould.classList.add('ready');
+        }, calm.matches ? 0 : 320);
+      },
+      invite() { touched = false; demo = 0; inviting = true; energy = 1; wake(); }
+    };
+  }
+})();
+
+/* ---------------------------------------------------------------- Risham: cloth on a rail */
+(function closet() {
+  const room = q('.suits'), box = q('.closet'), canvas = q('canvas', box), wall = q('.wall'), holder = q('.hangers'), shades = q('.shadows');
+  const title = q('.tag b'), text = q('.tag p span');
+  const LOOKS = [
+    ['Punjabi suits', 'Patiala pleats, dupattas full of colour'], ['Pakistani suits', 'Long kameez, sweeping dupattas'],
+    ['Lucknowi chikankari', 'Shadow-work embroidery, soft as mulmul'], ['Sharara and gharara', 'Flared, festive, made to twirl'],
+    ['Anarkali suits', 'Floor-sweeping kalis, a royal flare'], ['Jaipuri cotton prints', 'Hand-block prints, everyday ease']];
+  const COUNT = LOOKS.length;
+  let current = 2;
+  const mod = (a, n) => ((a % n) + n) % n;
+  function announce() { title.textContent = LOOKS[current][0]; text.textContent = LOOKS[current][1]; }
+  announce();
+  let go = step => { current = mod(current + step, COUNT); announce(); qa('.looks li')[current].scrollIntoView({block: 'nearest', inline: 'center'}); };
+  qa('.tag button').forEach(b => b.onclick = () => go(+b.dataset.step));
+  const plain = why => { if (why) console.warn(why); box.classList.remove('live'); wall.style.backgroundImage = 'none'; box.classList.add('plain'); };
+  near(room, () => {
+    const s = document.createElement('script'); s.src = 'assets/looks.js';
+    s.onerror = () => plain('looks.js missing');
+    s.onload = () => Promise.all([...window.rishamLooks, window.rishamWeave].map(src => { const i = new Image(); i.src = src; return i.decode().then(() => i); }))
+      .then(make).catch(plain);
+    document.head.appendChild(s);
+  }, '1200px');
+
+  function make(images) {
+    const weave = images.pop();
+    const gl = canvas.getContext('webgl', {alpha: true, antialias: true, premultipliedAlpha: true});
+    if (!gl) return plain('WebGL unavailable');
+    const {p, u} = program(gl, `
+      attribute vec3 pos,normal; attribute vec2 uv; uniform vec2 view; uniform vec3 shift; varying vec3 n; varying vec2 t;
+      void main(){ vec2 q=pos.xy+shift.xy; float w=1.-pos.z*.0006; n=normal; t=uv;
+        gl_Position=vec4((q.x/view.x*2.-1.)*w,(1.-q.y/view.y*2.)*w,-pos.z*.0005,w); }`, `
+      precision highp float; varying vec3 n; varying vec2 t; uniform sampler2D img,thread; uniform float lit,shade;
+      void main(){
+        if(shade>0.){ gl_FragColor=vec4(.15,0.,.055,1.)*shade; return; }
+        vec3 N=normalize(n); if(N.z<0.)N=-N;
+        vec3 c=texture2D(img,t).rgb;
+        float d=dot(N,normalize(vec3(-.55,-.35,.76)));
+        float w=texture2D(thread,t*vec2(4.,6.67)).r*2.-1.;                                     // the Blender weave, threads catch the light on folds
+        float weave=1.+w*(.24+.30*(1.-max(d,0.)));
+        float hem=smoothstep(.0,.004,t.x)*smoothstep(1.,.996,t.x)*smoothstep(1.,.9975,t.y);
+        float gloss=pow(max(0.,dot(reflect(vec3(0.,0.,-1.),N),normalize(vec3(-.6,-.3,.72)))),14.);
+        c=c*(.38+.80*max(d,0.))*weave*mix(.72,1.,hem)+gloss*(.09+.08*w);
+        gl_FragColor=vec4(c*lit,1.);
+      }`);
+    gl.useProgram(p);
+    const threads = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, threads);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, weave); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.uniform1i(u.thread, 1); gl.activeTexture(gl.TEXTURE0);
+    const textures = images.map(im => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, im);
+      for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, a, b);
+      return t;
+    });
+    const C = 15, R = 24, P = C * R;                                                            // cloth grid
+    const uv = new Float32Array(P * 2), index = [];
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+      uv.set([c / (C - 1), r / (R - 1)], (r * C + c) * 2);
+      if (r < R - 1 && c < C - 1) { const i = r * C + c; index.push(i, i + 1, i + C, i + 1, i + C + 1, i + C); }
+    }
+    const attr = (name, size, data, usage) => {
+      const b = gl.createBuffer(), l = gl.getAttribLocation(p, name);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+      gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0); return b;
+    };
+    const normals = new Float32Array(P * 3);
+    attr('uv', 2, uv, gl.STATIC_DRAW);
+    const nBuf = attr('normal', 3, normals, gl.DYNAMIC_DRAW), pBuf = attr('pos', 3, normals, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(index), gl.STATIC_DRAW);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    let W = 0, H = 0, cw = 0, ch = 0, top = 0, gap = 0, unit = 0;
+    let offset = current, target = current, grab = null, drag = null, wind = 0, busy = 2;
+    const cloths = LOOKS.map((_, i) => {
+      const [img, dim] = [['hanger', holder], ['hanger-shadow', shades]].map(([n, to]) => { const m = new Image(); m.src = `assets/${n}.webp`; m.alt = ''; to.append(m); return m; });
+      return {i, img, dim, x: 0, pos: new Float32Array(P * 3), old: new Float32Array(P * 3)};
+    });
+    const place = i => { let d = mod(i - offset + COUNT / 2, COUNT) - COUNT / 2; return W / 2 + d * gap; };
+    const pin = (c, col) => c.x + (col / (C - 1) - .5) * cw * .965;                                // slightly gathered, so folds form
+    const fold = col => Math.sin(col / (C - 1) * Math.PI * 5) * cw * .017;
+    const sag = col => { const e = Math.abs(col / (C - 1) * 2 - 1); return e > .72 ? 0 : cw * .022 * (1 - (e / .72) ** 2); };   // held by two clips
+    function hang(c) {
+      for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
+        const i = (r * C + k) * 3; c.pos[i] = pin(c, k); c.pos[i + 1] = top + r / (R - 1) * ch; c.pos[i + 2] = fold(k);
+      }
+      c.old.set(c.pos);
+    }
+    function size() {
+      const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return;
+      W = w; H = h;
+      ch = Math.min(h * .70, w * 1.16); cw = ch * .6; gap = cw * 1.22;
+      unit = cw / 3.2;                                                                            // Blender units to pixels
+      const drop = unit * 1.12, rod = Math.min(unit * 1.38, Math.max(unit * .5, (h - ch - drop) * .5));  // rod height on the wall
+      top = rod + drop;
+      const across = Math.max(unit * 24, W);
+      wall.style.backgroundImage = 'url(assets/wall.webp)';
+      wall.style.backgroundSize = `${across}px ${unit * 14}px`; wall.style.backgroundPosition = `${(W - across) / 2}px ${rod - unit * 1.4}px`;
+      cloths.forEach(c => { c.img.style.width = c.dim.style.width = unit * 4.8 + 'px'; c.x = place(c.i); hang(c); });
+      const d = Math.min(devicePixelRatio, 2); H = h + Math.min(cw * .36, 130); canvas.style.height = H + 'px'; canvas.width = w * d; canvas.height = H * d;   // room for the shadow below
+      gl.viewport(0, 0, canvas.width, canvas.height); gl.uniform2f(u.view, W, H); busy = 2;
+    }
+    const restX = () => cw / (C - 1), restY = () => ch / (R - 1);
+    function link(a, i, j, rest) {
+      i *= 3; j *= 3;
+      const x = a[j] - a[i], y = a[j + 1] - a[i + 1], z = a[j + 2] - a[i + 2], l = Math.hypot(x, y, z) || 1, k = (l - rest) / l * .5;
+      a[i] += x * k; a[i + 1] += y * k; a[i + 2] += z * k; a[j] -= x * k; a[j + 1] -= y * k; a[j + 2] -= z * k;
+    }
+    function simulate(c, dt, time) {
+      const a = c.pos, o = c.old, g = ch * 4.2 * dt * dt, rx = restX(), ry = restY(), diag = Math.hypot(rx, ry);
+      for (let i = C; i < P; i++) {
+        const k = i * 3, r = (i / C | 0) / R, breeze = Math.sin(time * 1.5 + i % C * .55 + r * 4 + c.i * 2) * ch * .32 * r * dt * dt;
+        for (let m = 0; m < 3; m++) {
+          const v = (a[k + m] - o[k + m]) * .982; o[k + m] = a[k + m];
+          a[k + m] += v + (m === 1 ? g : m === 2 ? breeze : wind * r * dt * dt);
+        }
+      }
+      for (let it = 0; it < 7; it++) {
+        for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
+          const i = r * C + k;
+          if (k < C - 1) link(a, i, i + 1, rx);
+          if (r < R - 1) { link(a, i, i + C, ry); if (k < C - 1) { link(a, i, i + C + 1, diag); link(a, i + 1, i + C, diag); } }
+        }
+        for (let k = 0; k < C; k++) { a[k * 3] = pin(c, k); a[k * 3 + 1] = top + sag(k); a[k * 3 + 2] = fold(k); }
+        if (grab && grab.c === c) { const k = grab.i * 3; const hx = pin(c, grab.i % C), hy = top + (grab.i / C | 0) / (R - 1) * ch, m = cw * .42;
+          a[k] += (clamp(grab.x, hx - m, hx + m) - a[k]) * .2; a[k + 1] += (clamp(grab.y, hy - m, hy + m * .4) - a[k + 1]) * .2; a[k + 2] += (ch * .09 - a[k + 2]) * .2; }
+      }
+    }
+    function paint(c) {
+      const a = c.pos;
+      for (let r = 0; r < R; r++) for (let k = 0; k < C; k++) {
+        const i = (r * C + k) * 3, l = (r * C + Math.max(0, k - 1)) * 3, e = (r * C + Math.min(C - 1, k + 1)) * 3, t = (Math.max(0, r - 1) * C + k) * 3, b = (Math.min(R - 1, r + 1) * C + k) * 3;
+        const ax = a[e] - a[l], ay = a[e + 1] - a[l + 1], az = a[e + 2] - a[l + 2], bx = a[b] - a[t], by = a[b + 1] - a[t + 1], bz = a[b + 2] - a[t + 2];
+        const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, d = Math.hypot(nx, ny, nz) || 1;
+        normals[i] = nx / d; normals[i + 1] = ny / d; normals[i + 2] = nz / d;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, nBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, normals);
+      gl.bindBuffer(gl.ARRAY_BUFFER, pBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, a);
+      for (let s = 0; s < 14; s++) { const k = s * 2.4, e = Math.sqrt(s / 14) * .10;                // soft penumbra, thrown the way the Blender window light falls
+        gl.uniform1f(u.shade, .042); gl.uniform3f(u.shift, cw * (.20 + e * Math.cos(k)), cw * (.24 + e * Math.sin(k)), 0); gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0); }
+      gl.uniform1f(u.shade, 0); gl.uniform3f(u.shift, 0, 0, 0);
+      gl.uniform1f(u.lit, 1 - .3 * clamp(Math.abs(c.x - W / 2) / gap)); gl.bindTexture(gl.TEXTURE_2D, textures[c.i]);
+      gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0);
+    }
+    const wake = loop(room, (dt, time) => {
+      if (!W) return false;
+      const before = offset;
+      offset += (target - offset) * (calm.matches ? 1 : 1 - Math.exp(-dt * 6.5));
+      wind *= .93;
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      for (const c of cloths) {
+        const x = place(c.i), jumped = Math.abs(x - c.x) > gap * 2; c.x = x;
+        if (jumped || calm.matches) hang(c);
+        c.img.style.transform = c.dim.style.transform = `translate(${x - unit * 2.15}px,${top - unit * 1.62}px)`;
+        if (x < -cw || x > W + cw) { if (!jumped) hang(c); continue; }
+        if (!calm.matches) { simulate(c, .016, time); }
+        paint(c);
+      }
+      busy -= dt;
+      return !calm.matches || Math.abs(before - offset) > .001;
+    });
+    const settle = () => { const i = mod(Math.round(target), COUNT); if (i !== current) { current = i; announce(); } };
+    go = step => { target = Math.round(target) + step; settle(); wake(); };
+    const local = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    box.addEventListener('pointerdown', e => {
+      const [x, y] = local(e); drag = {x, y, start: target, moved: 0}; box.setPointerCapture(e.pointerId);
+      let best = cw * .12;
+      for (const c of cloths) for (let i = C; i < P; i++) { const d = Math.hypot(c.pos[i * 3] - x, c.pos[i * 3 + 1] - y); if (d < best) { best = d; grab = {c, i, x, y}; } }
+    });
+    let lastX = null;
+    box.addEventListener('pointermove', e => {
+      const [x, y] = local(e);
+      if (!drag) {                                                                                // a passing hand brushes the fabric
+        if (e.pointerType === 'mouse' && lastX !== null && !calm.matches) {
+          const v = clamp(x - lastX, -40, 40);
+          for (const c of cloths) if (Math.abs(c.x - x) < cw) for (let i = C; i < P; i++) { const k = i * 3, d = Math.hypot(c.pos[k] - x, c.pos[k + 1] - y); if (d < cw * .3) { const f = 1 - d / (cw * .3); c.old[k] -= v * .11 * f; c.old[k + 2] += Math.abs(v) * .10 * f; } }
+        }
+        lastX = x; return;
+      }
+      const dx = x - drag.x; drag.moved = Math.max(drag.moved, Math.abs(dx), Math.abs(y - drag.y));
+      if (grab) { grab.x = x; grab.y = y; }
+      target = drag.start - Math.sign(dx) * Math.max(0, Math.abs(dx) - cw * .12) / gap; settle(); wake();
+    });
+    box.addEventListener('pointerleave', () => { lastX = null; });
+    for (const t of ['pointerup', 'pointercancel']) box.addEventListener(t, e => {
+      if (!drag) return;
+      if (t === 'pointerup' && drag.moved < 6) {
+        const hit = cloths.find(c => Math.abs(c.x - drag.x) < cw / 2);
+        if (hit) target = Math.round(offset) + Math.round((hit.x - W / 2) / gap);
+      } else target = Math.round(target);
+      drag = grab = null; settle(); wake();
+    });
+    canvas.addEventListener('webglcontextlost', () => plain('context lost'));
+    box.classList.add('live');
+    new ResizeObserver(() => { size(); wake(); }).observe(box);
+    size(); wake();
+  }
+})();
+})();
