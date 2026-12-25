@@ -71,7 +71,7 @@ let waQueued = false;
 function clearWay() {
   waQueued = false;
   const size = waOpen.offsetHeight, right = innerWidth - parseFloat(getComputedStyle(wa).right), base = innerHeight - parseFloat(getComputedStyle(wa).bottom);
-  const boxes = controls.map(c => c.getBoundingClientRect()).filter(r => r.width && r.right > right - size && r.left < right && r.bottom > base - 260 && r.top < innerHeight);
+  const boxes = controls.filter(c => c.getBoundingClientRect().top < (c.closest('.card')?.edge ?? Infinity)).map(c => c.getBoundingClientRect()).filter(r => r.width && r.right > right - size && r.left < right && r.bottom > base - 260 && r.top < innerHeight);
   let lift = 0;
   for (let i = 0; i < 4; i++) {
     const hit = boxes.find(r => r.bottom > base - lift - size - 6 && r.top < base - lift + 6);

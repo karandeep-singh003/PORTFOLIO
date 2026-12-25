@@ -8,15 +8,16 @@ const near = (el, fn, margin = '900px') => {
   const io = new IntersectionObserver(e => { if (e.some(x => x.isIntersecting)) { io.disconnect(); fn(); } }, {rootMargin: margin});
   io.observe(el);
 };
-// rAF loop that runs only while `el` is on screen and `tick` returns true
+// rAF loop that runs only while `el` is on screen, not covered by the next card, and `tick` returns true
 function loop(el, tick) {
   let id = 0, seen = false, last = 0;
   const run = t => {
     id = 0;
     const dt = Math.min(.034, (t - last) / 1000 || .016); last = t;
-    if (tick(dt, t / 1000) && seen) id = requestAnimationFrame(run);
+    if (tick(dt, t / 1000) && seen && !el.under) id = requestAnimationFrame(run);
   };
-  const wake = () => { if (!id && seen) id = requestAnimationFrame(run); };
+  const wake = () => { if (!id && seen && !el.under) id = requestAnimationFrame(run); };
+  el.addEventListener('uncover', wake);
   new IntersectionObserver(e => { seen = e[e.length - 1].isIntersecting; wake(); }).observe(el);
   return wake;
 }
@@ -34,26 +35,41 @@ function program(gl, vs, fs) {
   return {p, u};
 }
 
-/* ---------------------------------------------------------------- BAAZ: poster cover and road film */
-(function poster() {
-  const panel = q('.haul'), marker = q('#baaz'), next = q('#baby'), movie = q('#movie'), video = q('video', movie);
+/* ---------------------------------------------------------------- Stacked cards */
+// Every card stays put while the next one slides over it, and dims as it goes under.
+const stack = [['.haul', '#baaz', '#baby'], ['.pour', '#baby', '#risham'], ['.suits', '#risham', '#beast']].map(([p, m, n]) => ({panel: q(p), marker: q(m), next: q(n)}));
+(function cards() {
   let waiting = false;
-  function update() {                                                                             // the truck rolls in, then the cover dims under the next one
+  function update() {
     waiting = false;
-    const top = marker.getBoundingClientRect().top, after = next.getBoundingClientRect().top;
-    if (top < innerHeight && after > 0) panel.style.setProperty('--approach', 42 * clamp(top / innerHeight) ** 2 + '%');
-    if (getComputedStyle(panel).position === 'sticky') panel.style.setProperty('--shade', clamp(1 - after / panel.offsetHeight) * .42);
+    for (const {panel, marker, next} of stack) {
+      const after = next.getBoundingClientRect().top, held = getComputedStyle(panel).position === 'sticky', was = panel.under;
+      panel.edge = held ? after : Infinity;                                                         // anything below this line is hidden by the next card
+      panel.under = held && after <= 0;
+      if (held) panel.style.setProperty('--shade', (clamp(1 - after / Math.min(innerHeight, panel.offsetHeight)) * .42).toFixed(3));
+      if (was && !panel.under) panel.dispatchEvent(new Event('uncover'));
+      if (panel === stack[0].panel) { const top = marker.getBoundingClientRect().top; if (top < innerHeight && after > 0) panel.style.setProperty('--approach', 42 * clamp(top / innerHeight) ** 2 + '%'); }   // the truck rolls in
+    }
   }
   const refresh = () => { if (!waiting) { waiting = true; requestAnimationFrame(update); } };
   addEventListener('scroll', refresh, {passive: true}); addEventListener('resize', refresh); addEventListener('pageshow', refresh);
+  const measure = new ResizeObserver(list => { for (const {target} of list) target.style.setProperty('--h', target.offsetHeight + 'px'); refresh(); });
+  for (const {panel, marker, next} of stack) {
+    panel.classList.add('card'); measure.observe(panel);
+    panel.addEventListener('focusin', e => {                                                        // never leave keyboard focus hidden under the next card
+      if (!e.target.matches(':focus-visible')) return;
+      const r = e.target.getBoundingClientRect(), box = panel.getBoundingClientRect();
+      if (r.bottom <= Math.min(next.getBoundingClientRect().top, innerHeight) && r.top >= 0) return;
+      const start = marker.getBoundingClientRect().top + scrollY, spare = Math.max(0, panel.offsetHeight - innerHeight);
+      scrollTo({top: start + clamp(r.top - box.top + r.height / 2 - innerHeight / 2, 0, spare), behavior: 'instant'});
+    });
+  }
   update();
-  panel.addEventListener('focusin', e => {                                                         // never leave keyboard focus hidden under the next cover
-    if (!e.target.matches(':focus-visible')) return;
-    const r = e.target.getBoundingClientRect();
-    if (r.bottom > next.getBoundingClientRect().top || r.bottom > innerHeight || r.top < 0) {
-      if (panel.offsetHeight <= innerHeight) marker.scrollIntoView({behavior: 'instant'}); else e.target.scrollIntoView({behavior: 'instant', block: 'center'});
-    }
-  });
+})();
+
+/* ---------------------------------------------------------------- BAAZ: road film */
+(function film() {
+  const movie = q('#movie'), video = q('video', movie);
   q('.watch').onclick = () => {
     movie.showModal();
     if (!video.hasAttribute('src')) video.src = 'assets/baaz-film.mp4';

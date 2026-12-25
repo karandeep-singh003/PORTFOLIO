@@ -225,7 +225,11 @@ footer.pad{padding:3vw var(--edge) 2vw}footer .call{padding:.12em 0 .2em}footer 
   .haul .shipping { font-size:10px; bottom:4%; padding:4px; background:var(--base) }
   .haul .watch { width:clamp(86px,21vw,134px); bottom:4%; right:2% }
 }
-@media (max-height:674px),(prefers-reduced-motion:reduce) { .poster { position:relative } }
+/* Cards stack: each project holds still while the next one slides over it. A card taller than the screen first scrolls to its end. */
+.pour.card,.suits.card{position:sticky;top:min(0px,calc(100svh - var(--h,0px)))}
+.pour,.suits,.beast{box-shadow:0 -6px 26px #0004}
+.pour:after,.suits:after{content:"";position:absolute;inset:0;z-index:9;pointer-events:none;background:#0c0c0e;opacity:var(--shade,0)}
+@media (max-height:674px),(prefers-reduced-motion:reduce) { .poster,.pour.card,.suits.card { position:relative } .pour:after,.suits:after { display:none } }
 @media (prefers-reduced-motion:reduce) { .hauler { --approach:0%!important } }
 @media (min-height:675px) and (prefers-reduced-motion:no-preference) {
   .haul .caption:after { content:""; position:absolute; inset:0; pointer-events:none; background:#0c0c0e; opacity:var(--shade,0) }
