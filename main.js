@@ -23,6 +23,10 @@ const details = {
   risham: {
     copy: 'A shopper might know the embroidery they want before they know a product name. Organising the catalogue by clothing tradition gives them a starting point. Product views bring the colour, fabric and cut together before they enquire.',
     images: [['gulnaar.webp', 'Gulnaar lawn suit'], ['neel.webp','Neel Jaipuri design']]
+  },
+  beast: {
+    copy: 'Supplement shops tend to show every tub on the same white page. Here the whole screen takes on the flavour, so you know what you are choosing before you read the label. Nutrition opens beside the tub, and the bag turns into a ready-written WhatsApp order.',
+    images: [['beast-shop.webp', 'Black Grape pre-workout page with pack size, price and flavour switcher'], ['beast-bag.webp', 'Shopping bag holding two flavours, ready to send on WhatsApp']]
   }
 };
 const dialog = $('#notes');
@@ -33,7 +37,7 @@ document.querySelectorAll('[data-show]').forEach(button => {
     $('#projectName').textContent = button.closest('article').querySelector('h3').innerText.replace(/\s+/g, ' ');
     $('.detail p').textContent = item.copy;
     $('.detail a').href = button.closest('article').querySelector('.actions a').href;
-    $('.gallery').classList.toggle('wide', id === 'baaz');
+    $('.gallery').classList.toggle('wide', id === 'baaz' || id === 'beast');
     $('.gallery').replaceChildren(...item.images.map(([file, alt]) => {
       const img = new Image();
       img.alt = alt;
@@ -62,7 +66,7 @@ waSend.addEventListener('click', () => toggleChat(false));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !waCard.hidden) { toggleChat(false); waOpen.focus(); } });
 document.addEventListener('pointerdown', e => { if (!waCard.hidden && !wa.contains(e.target)) toggleChat(false); });
 // The icon steps up when it would sit on top of another button.
-const controls = [...document.querySelectorAll('main .actions > *, .watch, .tag button, .reveal, .cups button, .explore')];
+const controls = [...document.querySelectorAll('main .actions > *, .watch, .tag button, .reveal, .cups button, .plates button, .explore')];
 let waQueued = false;
 function clearWay() {
   waQueued = false;

@@ -504,4 +504,125 @@ function program(gl, vs, fs) {
     size(); wake();
   }
 })();
+
+/* ---------------------------------------------------------------- BEAST: a barbell that changes the flavour */
+(function barbell() {
+  // file, name, range, floor colour under the photo, ink
+  const FLAVOURS = [
+    ['cocoa', 'Midnight Cocoa', 'Whey protein', '#f9d2af', '#260d07', 'a curl of dark chocolate'],
+    ['strawberry', 'Strawberry Cream', 'Whey protein', '#fed6dc', '#510716', 'a wave of strawberries and cream'],
+    ['kesar', 'Saffron Pistachio', 'Whey protein', '#fbe5b1', '#303810', 'pistachio cream and saffron threads'],
+    ['pure', 'Pure', 'Creatine', '#a5c8e2', '#092550', 'a sweep of white powder'],
+    ['nimbu', 'Lemon Soda', 'Creatine', '#f3e8bc', '#123045', 'lemon slices and splashing water'],
+    ['guava', 'Guava Chilli', 'Pre-workout', '#fdbaaa', '#491811', 'cut guava and a red chilli'],
+    ['khatta', 'Black Grape', 'Pre-workout', '#e1cdf1', '#240d3a', 'black grapes and a purple splash'],
+    ['aam', 'Green Mango', 'Pre-workout', '#eff7ae', '#123d29', 'green mango and a lime splash']];
+  const room = q('.beast'), worlds = q('.worlds', room), label = q('.flavour', room), rack = q('.rack', room), bar = q('.barbell', room), photo = q('img', bar),
+    canvas = q('canvas', bar), ground = q('.ground', room), art = document.createElement('canvas'), grip = q('.grip', room), plates = qa('.plates button', room), ctx = canvas.getContext('2d');
+  const scenes = [q('.world', room)];
+  let current = 0;
+  function scene(i) {                                                                              // built when first needed
+    if (!scenes[i]) {
+      const [file, name, range, floor, , what] = FLAVOURS[i], el = document.createElement('div'), img = new Image();
+      el.className = 'world'; el.style.setProperty('--floor', floor);
+      img.width = 1672; img.height = 941; img.alt = `BEAST ${name} ${range.toLowerCase()} tub with ${what}`; img.src = `assets/beast-${file}.webp`;
+      el.append(img); worlds.append(el); scenes[i] = el;
+    }
+    return scenes[i];
+  }
+  let asked = 0;
+  async function choose(i, from) {                                                                 // the new world opens from the plate, or from the bar after a rep
+    if (i === asked) return;
+    asked = i;
+    plates.forEach((p, k) => p.setAttribute('aria-pressed', k === i));
+    const el = scene(i);
+    await q('img', el).decode().catch(() => {});
+    if (asked !== i || current === i) return;
+    const a = room.getBoundingClientRect(), b = from.getBoundingClientRect(), x = b.left + b.width / 2 - a.left, y = b.top + b.height / 2 - a.top;
+    scenes.forEach(s => s.classList.remove('under', 'open'));
+    scenes[current].classList.replace('on', 'under');
+    el.style.setProperty('--x', x + 'px'); el.style.setProperty('--y', y + 'px'); el.style.setProperty('--r', Math.hypot(Math.max(x, a.width - x), Math.max(y, a.height - y)) + 'px');
+    el.classList.add('on', 'open'); current = i;
+    const [, name, range, , ink] = FLAVOURS[i];
+    room.style.setProperty('--on', ink); q('span', label).textContent = range; q('b', label).textContent = name;
+    label.classList.remove('in'); void label.offsetWidth; label.classList.add('in');
+  }
+  worlds.addEventListener('animationend', e => { if (e.target.classList.contains('on')) { e.target.classList.remove('open'); scenes.forEach(s => s.classList.remove('under')); room.style.backgroundColor = FLAVOURS[current][3]; } });
+  const rep = () => { room.classList.add('lifted'); choose((asked + 1) % FLAVOURS.length, grip); };
+
+  // The bar is drawn in thin upright slices, so its loaded ends can lag, sag and whip like a real one.
+  let y = 0, v = 0, bend = 0, whip = 0, target = null, counted = false, auto = 0, top = 100, wide = 1000, drawn = null, inviting = false;
+  function size() {
+    const w = rack.clientWidth, d = Math.min(2, devicePixelRatio || 1);
+    if (!w) return;
+    wide = w; top = Math.min(150, w * .13); canvas.width = Math.round(w * d); canvas.height = Math.round(rack.clientHeight * 1.5 * d); drawn = null;
+    art.width = canvas.width; art.height = Math.round(canvas.height / 1.5); if (photo.naturalWidth) art.getContext('2d').drawImage(photo, 0, 0, art.width, art.height);   // ready at screen size, so slices are plain copies
+    draw(); wake();
+  }
+  function draw() {
+    if (drawn !== null && Math.abs(drawn - bend) < .02) return;
+    drawn = bend;
+    const W = canvas.width, H = canvas.height, h = art.height, d = W / wide, step = 3;
+    ctx.clearRect(0, 0, W, H);
+    if (Math.abs(bend) < .05) { ctx.drawImage(art, 0, h * .25); return; }
+    for (let x = 0; x < W; x += step) {
+      const u = Math.abs((x + step / 2) / W * 2 - 1);
+      ctx.drawImage(art, x, 0, step, h, x, h * .25 + bend * d * (u * u - .12), step, h);
+    }
+  }
+  const wake = loop(room, dt => {
+    if (!photo.naturalWidth) return false;
+    for (let n = 0; n < 4; n++) {
+      const t = dt / 4, before = v;
+      if (auto) { auto -= t; target = top * (inviting ? .3 : 1.04); if (auto <= 0) { auto = 0; target = null; inviting = false; } }
+      if (target !== null) v += ((target - y) * 190 - v * 24) * t; else v -= 2600 * (wide / 900) * t;
+      y += v * t;
+      if (y <= 0) { y = 0; if (v < -60) { whip -= v * .32; v *= -.27; } else v = 0; }
+      const load = y > 0 && target !== null ? wide * .013 : 0;                        // held off the floor, the plates pull the ends down
+      whip += ((load - bend) * 900 - whip * 9 + (v - before) / t * .035) * t; bend += whip * t;
+      const most = wide * .03; if (Math.abs(bend) > most) { bend = Math.sign(bend) * most; whip *= -.2; }
+    }
+    if (!counted && !inviting && y > top * .86) { counted = true; rep(); }
+    if (counted && y < top * .4) counted = false;
+    bar.style.transform = y ? `translateY(${-y.toFixed(2)}px)` : ''; ground.style.opacity = (1 - .65 * clamp(y / top)).toFixed(3); draw();
+    const moving = target !== null || auto || y > 0 || Math.abs(v) > 1 || Math.abs(bend) > .05 || Math.abs(whip) > 2;
+    if (!moving) { bend = whip = 0; draw(); }
+    return moving;
+  });
+
+  let grab = null, skip = false;
+  grip.addEventListener('pointerdown', e => {
+    if (e.button || calm.matches) return;
+    grab = {id: e.pointerId, y: e.clientY, from: y, far: 0}; auto = 0; inviting = false; target = y; grip.setPointerCapture(e.pointerId); wake();
+  });
+  grip.addEventListener('pointermove', e => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const d = grab.y - e.clientY; grab.far = Math.max(grab.far, Math.abs(d)); target = clamp(grab.from + d, 0, top * 1.12); wake();
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(t, e => {
+    if (!grab || e.pointerId !== grab.id) return;
+    skip = grab.far > 6; grab = null; target = null; wake();
+  });
+  grip.addEventListener('click', e => {                                                            // a tap, Enter or Space does the whole rep
+    if (skip && e.detail) { skip = false; return; }
+    skip = false;
+    if (calm.matches) rep(); else if (!auto) { inviting = false; auto = .62; wake(); }
+  });
+  plates.forEach((p, i) => p.addEventListener('click', () => {
+    room.classList.add('lifted'); choose(i, p);
+    if (!calm.matches && y === 0) { v = wide * .3; y = .01; wake(); }                    // the bar hops
+  }));
+  near(room, () => {
+    FLAVOURS.forEach((_, i) => scene(i)); photo.loading = 'eager';
+    const ready = () => { bar.classList.add('live'); size(); };
+    photo.addEventListener('load', ready); if (photo.complete && photo.naturalWidth) ready();
+    new ResizeObserver(size).observe(rack);
+  });
+  const seen = new IntersectionObserver(e => {                                                     // one small nudge shows that the bar can move
+    if (!e[0].isIntersecting) return;
+    seen.disconnect();
+    if (!calm.matches) setTimeout(() => { if (!grab && !auto && !room.classList.contains('lifted')) { inviting = true; auto = .32; wake(); } }, 500);
+  }, {threshold: .8});
+  seen.observe(rack);
+})();
 })();
