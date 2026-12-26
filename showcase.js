@@ -37,7 +37,7 @@ function program(gl, vs, fs) {
 
 /* ---------------------------------------------------------------- Stacked cards */
 // Every card stays put while the next one slides over it, and dims as it goes under.
-const stack = [['.haul', '#baaz', '#baby'], ['.pour', '#baby', '#risham'], ['.suits', '#risham', '#beast']].map(([p, m, n]) => ({panel: q(p), marker: q(m), next: q(n)}));
+const stack = [['.haul', '#baaz', '#mj'], ['.roofs', '#mj', '#baby'], ['.pour', '#baby', '#risham'], ['.suits', '#risham', '#beast']].map(([p, m, n]) => ({panel: q(p), marker: q(m), next: q(n)}));
 (function cards() {
   let waiting = false;
   function update() {
@@ -78,6 +78,84 @@ const stack = [['.haul', '#baaz', '#baby'], ['.pour', '#baby', '#risham'], ['.su
   q('button', movie).onclick = () => movie.close();
   movie.onclick = e => { if (e.target === movie) movie.close(); };
   movie.onclose = () => video.pause();
+})();
+
+/* ---------------------------------------------------------------- MJ: six flavours, one per scroll step */
+(function flavours() {
+  const room = q('.roofs'), marker = q('#mj'), road = q('.road'), slot = q('.slot', room), taste = q('.taste', room), title = q('b', taste), note = q('p', taste), [base, wipe] = qa('.paint i', room),
+    kites = qa('.row .kite', room), cans = qa('.row .can', room), lines = qa('.row line', room), picks = qa('.flavours button', room);
+  const ALL = 6, tall = matchMedia('(max-width:900px) and (orientation:portrait)');
+  const LIST = [                                                                                    // name, note, background, text: from the MJ site
+    ['Mango Chilli', 'Ripe mango first, then the red chilli you shake on at the cart. The heat turns up late and leaves early.', '#d42a17', '#ffffff'],
+    ['Jamun Black Salt', 'Dark, sharp and a little dry on the tongue, with a pinch of kala namak that makes you go back and check.', '#c9b4ea', '#2b0f4a'],
+    ['Kinnow Ginger', 'Winter orange with the peel left on. Then ginger, straight to the back of the throat.', '#1547c0', '#ffffff'],
+    ['Kokum Lime', 'Sour from both ends. Kokum takes the low notes, lime takes the high ones, and nobody sings the middle.', '#c9e265', '#4a0820'],
+    ['Pineapple Mint', 'Sweet, sharp, then cold. The mint arrives at the end and opens every window in the house.', '#ffd62e', '#06402c'],
+    ['Rose Cardamom', 'Smells like a cousin’s wedding and drinks like a soda. Cardamom keeps the rose from getting carried away.', '#0e5a45', '#ffffff'],
+    [title.textContent, note.textContent, '#1565c8', '#ffffff']];
+  const FLY = [.5, .92, .66, 1, .58, .84];                                                          // how high each kite flies in the last row
+  const smooth = v => { v = clamp(v); return v * v * (3 - 2 * v); }, mix = (a, b, t) => a + (b - a) * t;
+  let g = null, p = calm.matches ? ALL : 0, goal = p, shown = -1, painted = -1;
+
+  function measure() {
+    const b = room.getBoundingClientRect(), s = slot.getBoundingClientRect(); if (!s.width) return;
+    const small = tall.matches, L = s.left - b.left, T = s.top - b.top, H = s.height, W = s.width;
+    const h = small ? Math.min(H * .84, W * 1.05) : Math.min(H * .8, W * .78), lane = W * (small ? .96 : .94) / 6, rh = Math.min(lane * .93 / .4186, H * .6), kw = Math.min(lane * 1.02, H * .3);
+    g = {W: b.width, H: b.height, cx: L + W * (small ? .5 : .48), floor: T + H * (small ? .9 : .92), h, gap: W * (small ? .56 : .5), big: small ? Math.min(h * 1.22, W * 1.06, H * .89) : h * 1.22, L: L + W * (small ? .02 : .01), lane, rh, kw, top: T + kw * .6,
+      small, rowFloor: small ? T + Math.min(H * .97, H * .5 + (rh + kw * 1.9) / 2) : T + H * .96, sky: small ? kw * .75 : Infinity};
+    const w = taste.getBoundingClientRect(), y = g.floor - g.h / 2;
+    g.reach = Math.max(g.cx, g.W - g.cx) + Math.max(y, g.H - y);                                      // how far the new colour has to travel: over the whole card, and to the words
+    g.words = (Math.abs(g.cx - (w.left - b.left + w.width * .5)) + Math.abs(y - (w.top - b.top + w.height * .6))) / g.reach;
+    for (const c of cans) c.style.width = h * .4186 + 'px';                                          // drawn at full size, then only scaled down
+    for (const k of kites) k.style.width = g.big + 'px';
+    painted = -1; wake();
+  }
+  function say(i) {
+    if (i === shown) return;
+    shown = i; const [name, text, bg, on] = LIST[i];
+    title.textContent = name; note.textContent = text; room.style.setProperty('--on', on); room.style.setProperty('--off', bg);
+    picks.forEach((b, n) => b.setAttribute('aria-pressed', n === i));
+  }
+  function paint() {                                                                                // the next colour opens as a kite shape from behind the can
+    if (Math.abs(p - painted) < .0004) return;
+    painted = p; const i = Math.min(ALL, Math.floor(p + .0005)), t = p - i, y = g.floor - g.h / 2, r = g.reach * smooth(t);
+    base.style.background = LIST[i][2]; wipe.style.visibility = t > .001 ? 'visible' : 'hidden';
+    if (t > .001) { wipe.style.background = LIST[i + 1][2]; wipe.style.clipPath = `polygon(${g.cx}px ${y - r}px,${g.cx + r}px ${y}px,${g.cx}px ${y + r}px,${g.cx - r}px ${y}px)`; }
+  }
+  function draw(t) {
+    const q5 = Math.min(p, 5), still = calm.matches ? 0 : 1;
+    for (let i = 0; i < 6; i++) {
+      const d = i - q5, r = smooth((p - 5) * 1.5 - Math.abs(i - 5) * .1), wait = clamp(d), gone = smooth(-d);
+      // the can: big in the middle, half size while waiting on the right, drops away when its turn is over
+      let s = mix(1, .5, smooth(wait)), x = g.cx + Math.max(0, d) * g.gap - gone * (g.small ? g.cx + g.h * .4 : g.h * .12), y = g.floor - g.h * s / 2 + (g.small ? 0 : gone * (g.H - g.floor + g.h * 1.25)), a = -gone * 16 + Math.sin(Math.PI * wait) * 7;
+      const rs = g.rh / g.h, rx = g.L + g.lane * (i + .5), ry = g.rowFloor - g.rh / 2;
+      s = mix(s, rs, r); x = mix(x, rx, r); y = mix(y, ry, r); a = mix(a, 0, r);
+      cans[i].style.transform = `translate(${(x - g.h * .2093).toFixed(1)}px,${(y - g.h / 2).toFixed(1)}px) rotate(${a.toFixed(2)}deg) scale(${s.toFixed(4)})`;
+      // its kite: behind the can, small on a thread while waiting, up and away afterwards
+      const lid = y - g.h * s / 2, sw = still * Math.sin(t * (.8 + i * .07) + i * 1.7), small = g.kw / g.big;
+      let ks = mix(1, small, smooth(wait)), kx = mix(g.cx, x, smooth(wait)) - (g.small ? gone * (g.cx + g.big * .75) : 0) + sw * g.kw * .05, ky = mix(g.floor - g.h * .47, lid - g.kw * 1.05, smooth(wait)) - (g.small ? 0 : gone * (g.floor + g.big * .8)), ka = sw * 3 + gone * 20;
+      const space = Math.min(g.sky, g.rowFloor - g.rh - g.kw * .75 - g.top), fy = g.rowFloor - g.rh - g.kw * .75 - Math.max(0, space) * FLY[i];
+      ks = mix(ks, small, r); kx = mix(kx, rx + sw * g.kw * .1, r); ky = mix(ky, fy, r); ka = mix(ka, sw * 7, r);
+      kites[i].style.transform = `translate(${(kx - g.big / 2).toFixed(1)}px,${(ky - g.big * .55).toFixed(1)}px) rotate(${ka.toFixed(2)}deg) scale(${ks.toFixed(4)})`;
+      const l = lines[i], on = Math.max(r > .6 ? (r - .6) / .4 : 0, d > .7 && r < .01 ? (Math.min(1, d) - .7) / .3 : 0);
+      l.style.opacity = on; if (on) { l.setAttribute('x1', x); l.setAttribute('y1', lid + 3); l.setAttribute('x2', kx); l.setAttribute('y2', ky); }
+    }
+  }
+  let size = 1;                                                                                       // pixels of scroll per flavour
+  const wake = loop(room, (dt, t) => {
+    if (!g) return false;
+    if (!calm.matches) { const s = clamp(-marker.getBoundingClientRect().top / size, 0, ALL), i = Math.floor(s); goal = Math.min(ALL, i + smooth((s - i - .22) / .56)); p += (goal - p) * (1 - Math.exp(-dt * 11)); if (Math.abs(goal - p) < .0006) p = goal; } else p = goal;
+    const i0 = Math.min(ALL, Math.floor(p + .0005)); const k = smooth(p - i0) - g.words; say(i0 + (k > 0));
+    taste.style.opacity = p - i0 < .001 ? 1 : clamp(Math.abs(k) / .14).toFixed(3); taste.style.transform = p - i0 < .001 ? '' : `translateY(${(clamp(1 - Math.abs(k) / .14) * (k > 0 ? 22 : -14)).toFixed(1)}px)`;   // the words change while the new colour passes them
+    paint(); draw(t);
+    return !calm.matches;                                                                             // the kites keep moving in the air
+  });
+  picks.forEach((b, i) => b.addEventListener('click', () => {
+    if (calm.matches) { goal = i; wake(); } else scrollTo({top: marker.getBoundingClientRect().top + scrollY + i * size + (i === ALL ? size * .1 : 0), behavior: 'smooth'});
+  }));
+  const fit = () => { size = road.offsetHeight / 6.5 || 1; measure(); };
+  room.classList.add('live'); say(Math.round(p)); fit();
+  near(room, () => { for (const i of qa('img', room)) i.loading = 'eager'; new ResizeObserver(fit).observe(slot); addEventListener('resize', fit); });
 })();
 
 /* ---------------------------------------------------------------- Baby's Art Room: fill the 3D copy of a real piece */

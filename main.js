@@ -16,6 +16,10 @@ const details = {
     copy: 'Two questions drive this site. Can you serve my route? What will it cost? The network map lets people check coverage, while the quote tool brings the shipment details into one place.',
     images: [['map.jpg', 'BAAZ service network map'], ['quote.jpg', 'Instant quote interface for a shipment']]
   },
+  mj: {
+    copy: 'MJ is an invented brand, so the website had to make the drink believable. The page runs from four in the afternoon to nine at night, and the camera flies between the roofs of a town I built in 3D. Each of the six flavours has its own kite. The label, the sugar and the caffeine are all explained on the way down.',
+    images: [['mj-flavours.webp', 'Six MJ cans in a row, each with its own kite'], ['mj-jamun.webp', 'Jamun Black Salt flavour page with sugar, caffeine and price']]
+  },
   baby: {
     copy: 'A one-off piece needs room to show its texture. The gallery groups pieces by what people are looking for, from a river table to a ceremonial thali. An enlarged view leads into a commission enquiry.',
     images: [['river-table.webp', 'Ocean blue resin river table'], ['thali.webp', 'Floral pearl and coral thali']]
@@ -37,7 +41,7 @@ document.querySelectorAll('[data-show]').forEach(button => {
     $('#projectName').textContent = button.closest('article').querySelector('h3').innerText.replace(/\s+/g, ' ');
     $('.detail p').textContent = item.copy;
     $('.detail a').href = button.closest('article').querySelector('.actions a').href;
-    $('.gallery').classList.toggle('wide', id === 'baaz' || id === 'beast');
+    $('.gallery').classList.toggle('wide', id === 'baaz' || id === 'mj' || id === 'beast');
     $('.gallery').replaceChildren(...item.images.map(([file, alt]) => {
       const img = new Image();
       img.alt = alt;
@@ -66,7 +70,7 @@ waSend.addEventListener('click', () => toggleChat(false));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !waCard.hidden) { toggleChat(false); waOpen.focus(); } });
 document.addEventListener('pointerdown', e => { if (!waCard.hidden && !wa.contains(e.target)) toggleChat(false); });
 // The icon steps up when it would sit on top of another button.
-const controls = [...document.querySelectorAll('main .actions > *, .watch, .tag button, .reveal, .cups button, .plates button, .explore')];
+const controls = [...document.querySelectorAll('main .actions > *, .watch, .tag button, .reveal, .cups button, .plates button, .flavours button, .explore')];
 let waQueued = false;
 function clearWay() {
   waQueued = false;
